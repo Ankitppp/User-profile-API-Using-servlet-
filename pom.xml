@@ -37,6 +37,7 @@
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
       <version>42.7.4</version>
+      <!-- no <scope>provided</scope> -->
     </dependency>
     <dependency>
       <groupId>com.zaxxer</groupId>

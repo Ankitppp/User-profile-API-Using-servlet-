@@ -33,7 +33,8 @@ public class AppInitializer implements ServletContextListener {
     public void contextInitialized(ServletContextEvent sce) {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         HikariConfig cfg = new HikariConfig();
-        cfg.setJdbcUrl(env("DB_URL", "jdbc:postgresql://localhost:5432/profiledb"));
+        cfg.setDriverClassName("org.postgresql.Driver");   // add this
+        cfg.setJdbcUrl(env("DB_URL", "jdbc:postgresql://profile-postgres:5432/profiledb"));
         cfg.setUsername(env("DB_USER", "postgres"));
         cfg.setPassword(env("DB_PASSWORD", "postgres"));
         cfg.setMaximumPoolSize(10);
