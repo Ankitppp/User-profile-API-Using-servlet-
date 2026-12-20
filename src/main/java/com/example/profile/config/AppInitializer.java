@@ -1,5 +1,6 @@
 package com.example.profile.config;
 
+import com.example.profile.caching.CacheService;
 import com.example.profile.dao.UserDao;
 import com.example.profile.filter.AuthFilter;
 import com.example.profile.filter.RequestLoggingFilter;
@@ -34,7 +35,7 @@ public class AppInitializer implements ServletContextListener {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         HikariConfig cfg = new HikariConfig();
         cfg.setDriverClassName("org.postgresql.Driver");   // add this
-        cfg.setJdbcUrl(env("DB_URL", "jdbc:postgresql://db:5432/profiledb"));
+        cfg.setJdbcUrl(env("DB_URL", "jdbc:postgresql://localhost:5432/profiledb"));
         cfg.setUsername(env("DB_USER", "postgres"));
         cfg.setPassword(env("DB_PASSWORD", "postgres"));
         cfg.setMaximumPoolSize(10);
@@ -42,17 +43,29 @@ public class AppInitializer implements ServletContextListener {
 
         createSchema();
         UserDao dao = new UserDao(ds);
+
+
+        CacheService cache = new CacheService(
+                System.getenv().getOrDefault("REDIS_HOST", "localhost"),
+                Integer.parseInt(System.getenv().getOrDefault("REDIS_PORT", "6379")),
+                System.getenv().getOrDefault("REDIS_PASSWORD", "password"));
+
+        int ttl = Integer.parseInt(System.getenv().getOrDefault("CACHE_TTL_SECONDS", "300"));
+        int authTtl = Integer.parseInt(System.getenv().getOrDefault("AUTH_CACHE_TTL_SECONDS", "60"));
+
+        String secret = System.getenv().getOrDefault("AUTH_CACHE_SECRET", "redisdefaultsecretkey");
+
         ServletContext ctx = sce.getServletContext();
 
         // Filter order = registration order: logging first, then auth.
         var dispatch = EnumSet.of(DispatcherType.REQUEST);
         ctx.addFilter("requestLogging", new RequestLoggingFilter())
            .addMappingForUrlPatterns(dispatch, false, "/api/*");
-        ctx.addFilter("auth", new AuthFilter(dao))
+        ctx.addFilter("auth", new AuthFilter(dao, cache, authTtl, secret))
            .addMappingForUrlPatterns(dispatch, false, "/api/profile");
 
         ctx.addServlet("registration", new RegistrationServlet(dao)).addMapping("/api/register");
-        ctx.addServlet("profile", new ProfileServlet(dao)).addMapping("/api/profile");
+        ctx.addServlet("profile", new ProfileServlet(dao,cache,ttl)).addMapping("/api/profile");
         log.info("Application initialised");
     }
 

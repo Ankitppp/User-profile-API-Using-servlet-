@@ -1,5 +1,6 @@
 package com.example.profile.servlet;
 
+import com.example.profile.caching.CacheService;
 import com.example.profile.dao.UserDao;
 import com.example.profile.filter.AuthFilter;
 import com.example.profile.model.User;
@@ -18,8 +19,15 @@ import org.mindrot.jbcrypt.BCrypt;
 /** GET / PUT / DELETE /api/profile  (authenticated by AuthFilter via HTTP Basic). */
 public class ProfileServlet extends ApiServlet {
     private final UserDao dao;
+    private final CacheService cache;
 
-    public ProfileServlet(UserDao dao) { this.dao = dao; }
+    private final int ttl;
+
+    public ProfileServlet(UserDao dao,CacheService cache,int ttl) {
+            this.dao = dao;
+            this.cache=cache;
+            this.ttl = ttl;
+        }
 
     private User current(HttpServletRequest req) {
         return (User) req.getAttribute(AuthFilter.ATTR_USER);
@@ -48,6 +56,7 @@ public class ProfileServlet extends ApiServlet {
         }
         try {
             dao.update(u.id, email, fullName, newHash);
+            cache.delete(AuthFilter.cacheKey(u.username));
             u = dao.findByUsername(u.username).orElseThrow();
         } catch (SQLException e) {
             if ("23505".equals(e.getSQLState())) throw new ApiException(409, "email already in use");
@@ -58,11 +67,13 @@ public class ProfileServlet extends ApiServlet {
 
     @Override
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        User u = current(req);
         try {
-            dao.delete(current(req).id);
+            dao.delete(u.id);
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
+        cache.delete(AuthFilter.cacheKey(u.username));       // user is gone, drop cached auth
         resp.setStatus(204);
     }
 
