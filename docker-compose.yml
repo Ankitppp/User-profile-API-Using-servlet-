@@ -20,7 +20,7 @@ services:
     build: .
     container_name: app1
     environment: &appenv
-      DB_URL: postgres://db:5432/profiledb
+      DB_URL: jdbc:postgresql://db:5432/profiledb
       DB_USER: postgres
       DB_PASSWORD: postgres
       Instance_Name: app1
