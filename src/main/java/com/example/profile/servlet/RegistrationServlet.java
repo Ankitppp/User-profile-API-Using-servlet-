@@ -31,7 +31,7 @@ public class RegistrationServlet extends ApiServlet {
         Validation.username(username);
         Validation.password(password);
         Validation.email(email);
-         Validation.fullName(fullName);
+        Validation.fullName(fullName);
 
         try {
             dao.insert(username, BCrypt.hashpw(password, BCrypt.gensalt(12)), email, fullName);

@@ -6,15 +6,12 @@ import com.example.profile.filter.AuthFilter;
 import com.example.profile.filter.RequestLoggingFilter;
 import com.example.profile.servlet.ProfileServlet;
 import com.example.profile.servlet.RegistrationServlet;
-import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.annotation.WebListener;
-import java.sql.Connection;
-import java.sql.Statement;
 import java.util.EnumSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,70 +27,101 @@ public class AppInitializer implements ServletContextListener {
 
     private HikariDataSource ds;
 
+    private CacheService cache;
+
     @Override
     public void contextInitialized(ServletContextEvent sce) {
-        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
-        HikariConfig cfg = new HikariConfig();
-        cfg.setDriverClassName("org.postgresql.Driver");   // add this
-        cfg.setJdbcUrl(env("DB_URL", "jdbc:postgresql://localhost:5432/profiledb"));
-        cfg.setUsername(env("DB_USER", "postgres"));
-        cfg.setPassword(env("DB_PASSWORD", "postgres"));
-        cfg.setMaximumPoolSize(10);
-        ds = new HikariDataSource(cfg);
+        try {
 
-        createSchema();
-        UserDao dao = new UserDao(ds);
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
 
+            // 1. Initialise PostgreSQL connection pool
+            ds = DatabaseConfig.createDataSource();
 
-        CacheService cache = new CacheService(
-                System.getenv().getOrDefault("REDIS_HOST", "localhost"),
-                Integer.parseInt(System.getenv().getOrDefault("REDIS_PORT", "6379")),
-                System.getenv().getOrDefault("REDIS_PASSWORD", "password"));
+            // 2. Apply database migrations
+            DatabaseMigrator.migrate(ds);
 
-        int ttl = Integer.parseInt(System.getenv().getOrDefault("CACHE_TTL_SECONDS", "300"));
-        int authTtl = Integer.parseInt(System.getenv().getOrDefault("AUTH_CACHE_TTL_SECONDS", "60"));
+            // 3. Initialise Redis
+            cache = RedisConfig.createCacheService();
 
-        String secret = System.getenv().getOrDefault("AUTH_CACHE_SECRET", "redisdefaultsecretkey");
+            // 4. Initialise application dependencies
+            UserDao dao = new UserDao(ds);
 
-        ServletContext ctx = sce.getServletContext();
+            int ttl = AppProperties.getInt(
+                    "CACHE_TTL_SECONDS", 300
+            );
 
-        // Filter order = registration order: logging first, then auth.
-        var dispatch = EnumSet.of(DispatcherType.REQUEST);
-        ctx.addFilter("requestLogging", new RequestLoggingFilter())
-           .addMappingForUrlPatterns(dispatch, false, "/api/*");
-        ctx.addFilter("auth", new AuthFilter(dao, cache, authTtl, secret))
-           .addMappingForUrlPatterns(dispatch, false, "/api/profile");
+            int authTtl = AppProperties.getInt(
+                    "AUTH_CACHE_TTL_SECONDS", 60
+            );
 
-        ctx.addServlet("registration", new RegistrationServlet(dao)).addMapping("/api/register");
-        ctx.addServlet("profile", new ProfileServlet(dao,cache,ttl)).addMapping("/api/profile");
-        log.info("Application initialised");
-    }
+            String secret = AppProperties.get(
+                    "AUTH_CACHE_SECRET",
+                    "redisdefaultsecretkey"
+            );
 
+            ServletContext ctx = sce.getServletContext();
+
+            // 5. Register filters
+            var dispatch = EnumSet.of(DispatcherType.REQUEST);
+            ctx.addFilter(
+                    "requestLogging",
+                    new RequestLoggingFilter()
+            ).addMappingForUrlPatterns(
+                    dispatch, false, "/api/*"
+            );
+
+            ctx.addFilter(
+                    "auth",
+                    new AuthFilter(dao, cache, authTtl, secret)
+            ).addMappingForUrlPatterns(
+                    dispatch, false, "/api/profile"
+            );
+
+            // 6. Register servlets
+            ctx.addServlet(
+                    "registration",
+                    new RegistrationServlet(dao)
+            ).addMapping("/api/register");
+
+            ctx.addServlet(
+                    "profile",
+                    new ProfileServlet(dao, cache, ttl)
+            ).addMapping("/api/profile");
+
+            log.info("Application initialised successfully");
+        }
+        catch (Exception e) {
+            if (cache != null) {
+                try {
+                    cache.close();
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+            if (ds != null) {
+                try {
+                    ds.close();
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+            throw new IllegalStateException(
+                    "Application startup failed", e
+            );
+        }
+      }
     @Override
     public void contextDestroyed(ServletContextEvent sce) {
-        if (ds != null) ds.close();
-    }
 
-    private void createSchema() {
-        String ddl = """
-            CREATE TABLE IF NOT EXISTS users (
-                id            BIGSERIAL PRIMARY KEY,
-                username      VARCHAR(50)  NOT NULL UNIQUE,
-                password_hash VARCHAR(100) NOT NULL,
-                email         VARCHAR(255) NOT NULL UNIQUE,
-                full_name     VARCHAR(100),
-                created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-                updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
-            )""";
-        try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
-            s.execute(ddl);
-        } catch (Exception e) {
-            throw new IllegalStateException("Cannot initialise database schema", e);
+        log.info("Shutting down application resources");
+
+        if (cache != null) {
+            cache.close();
         }
-    }
 
-    private static String env(String k, String def) {
-        String v = System.getenv(k);
-        return v == null || v.isBlank() ? def : v;
+        if (ds != null) {
+            ds.close();
+        }
     }
 }
